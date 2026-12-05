@@ -28,6 +28,12 @@ pub(crate) fn log_cap(cfg: &Config) -> usize {
 /// Encoded bytes per second of audio. Exact for CBR MP3, an estimate for
 /// level-0 FLAC of 48 kHz stereo.
 pub(crate) fn stream_bytes_per_s(cfg: &Config) -> u64 {
+    if cfg.stream_format == "wav" {
+        // exact, and at the *capture* rate: wav is not resampled, so Sonos
+        // gets the sound card's own rate (what low-latency Sonos streaming
+        // projects do - resampling would only add delay)
+        return cfg.rate as u64 * cfg.channels as u64 * 2;
+    }
     if cfg.stream_format == "flac" {
         return 100_000;
     }

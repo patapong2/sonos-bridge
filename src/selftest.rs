@@ -7,7 +7,7 @@ use std::io::Cursor;
 use std::time::Duration;
 
 use crate::config::Config;
-use crate::{cmds, json, net, sonos, state, util, xml};
+use crate::{cmds, json, net, sonos, state, stream, util, xml};
 
 pub fn run() -> i32 {
     let mut total = 0usize;
@@ -337,6 +337,29 @@ pub fn run() -> i32 {
         "log cap: flac stays inside the memory ceiling",
         state::log_cap(&lcfg) <= 4_000_000,
     );
+    lcfg.stream_format = "wav".to_string();
+    // wav is not resampled: 60 s of 48 kHz stereo PCM would be 11.5 MB; the
+    // memory ceiling clamps it to 4 MB, still ~21 s - more than a player ever
+    // pauses for. A self-describing RIFF header rides along per connection.
+    check(
+        "log cap: wav clamps to the memory ceiling, still >20s",
+        state::log_cap(&lcfg) == 4_000_000
+            && state::log_cap(&lcfg) as u64 >= 48000 * 2 * 2 * 20,
+    );
+    let hdr = stream::wav_header(48000, 2);
+    check(
+        "wav: 44-byte RIFF header with unknown sizes",
+        hdr.len() == 44
+            && &hdr[0..4] == b"RIFF"
+            && &hdr[8..12] == b"WAVE"
+            && hdr[4..8] == [0xFF, 0xFF, 0xFF, 0xFF]
+            && &hdr[12..16] == b"fmt "
+            && u16::from_le_bytes([hdr[22], hdr[23]]) == 2
+            && u32::from_le_bytes([hdr[24], hdr[25], hdr[26], hdr[27]]) == 48000
+            && u32::from_le_bytes([hdr[28], hdr[29], hdr[30], hdr[31]]) == 192000
+            && &hdr[36..40] == b"data"
+            && hdr[40..44] == [0xFF, 0xFF, 0xFF, 0xFF],
+    );
 
     let q = crate::queues::ByteQueue::new(10);
     q.push(&[1, 2, 3, 4, 5, 6]);
@@ -561,8 +584,9 @@ pub fn run() -> i32 {
             && meta.contains("http://192.168.0.7:9/stream.mp3?t=k"),
     );
     check(
-        "didl: mime for flac/ogg/mp3",
-        sonos::mime_for("http://h/a.flac") == "audio/x-flac"
+        "didl: mime for wav/flac/ogg/mp3",
+        sonos::mime_for("http://h/a.wav") == "audio/wav"
+            && sonos::mime_for("http://h/a.flac") == "audio/x-flac"
             && sonos::mime_for("http://h/a.ogg") == "audio/ogg"
             && sonos::mime_for("http://h/a.mp3?t=1") == "audio/mpeg",
     );

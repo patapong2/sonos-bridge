@@ -169,10 +169,14 @@ pub fn run(shared: &Arc<Shared>, line: &str) -> (bool, String) {
                 }
             ));
             out.push_str(&format!(
-                "stream        : {} ({} {}, {} client(s), produced {} s)\n",
+                "stream        : {} ({} {}, {} client(s), produced {:.1} s)\n",
                 util::redact(&shared.stream_url(), &cfg.stream_token),
                 cfg.stream_format,
-                cfg.stream_bitrate,
+                if cfg.stream_format == "wav" {
+                    format!("{}k pcm", cfg.rate / 1000)
+                } else {
+                    cfg.stream_bitrate.clone()
+                },
                 shared.stats.stream_clients.load(Ordering::Relaxed),
                 // how much audio the encoder has produced in total, in seconds
                 // of playback: the byte log divided by the encoded byte rate

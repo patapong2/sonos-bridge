@@ -160,7 +160,7 @@ impl Default for Config {
             channels: 2,
             stream_rate: 44100,
             stream_channels: 2,
-            stream_format: "mp3".to_string(),
+            stream_format: "wav".to_string(),
             stream_bitrate: "192k".to_string(),
             http_host: "0.0.0.0".to_string(),
             http_port: 0,
@@ -217,8 +217,11 @@ impl Config {
         if !ROUTES.contains(&self.route.as_str()) {
             return Err(estr(format!("route must be one of {:?}", ROUTES)));
         }
-        if self.stream_format != "mp3" && self.stream_format != "flac" {
-            return Err(estr("stream_format must be mp3 or flac"));
+        // wav = uncompressed PCM: Sonos buffers a WAV stream far less than an
+        // internet-radio style MP3 stream (~0.1 s vs ~5-10 s measured by other
+        // projects in this space), which is what keeps latency under ~2 s.
+        if self.stream_format != "mp3" && self.stream_format != "flac" && self.stream_format != "wav" {
+            return Err(estr("stream_format must be wav, mp3 or flac"));
         }
         let br = self.stream_bitrate.replace("k", "");
         let br: u32 = br.parse().map_err(|_| estr("stream_bitrate must look like 128k/192k/320k"))?;

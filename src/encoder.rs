@@ -18,6 +18,12 @@ use crate::sys;
 use crate::util::{estr, Res};
 
 fn codec_args(cfg: &Config, lame: bool) -> Vec<String> {
+    if cfg.stream_format == "wav" {
+        // uncompressed PCM out: no encoder delay, and Sonos treats a WAV
+        // stream as a file stream (tiny buffer) instead of a radio stream
+        // (seconds of buffering) - this is the low-latency path.
+        return vec!["-c:a".to_string(), "pcm_s16le".to_string()];
+    }
     if cfg.stream_format == "flac" {
         return vec![
             "-c:a".to_string(),
@@ -47,6 +53,12 @@ fn codec_args(cfg: &Config, lame: bool) -> Vec<String> {
 }
 
 fn spawn_encoder(cfg: &Config, lame: bool) -> Res<Child> {
+    // wav is the low-latency path and deliberately mirrors what the proven
+    // Sonos-streaming projects do: raw s16le PCM out, *no* container. ffmpeg's
+    // wav muxer would emit RF64 on a pipe (which some players reject), and
+    // resampling would only add delay - so the stream server prepends a plain
+    // RIFF header per connection instead (see stream.rs).
+    let wav = cfg.stream_format == "wav";
     let mut args: Vec<String> = vec![
         "-hide_banner".to_string(),
         "-loglevel".to_string(),
@@ -64,22 +76,32 @@ fn spawn_encoder(cfg: &Config, lame: bool) -> Res<Child> {
         "-map".to_string(),
         "0:a".to_string(),
     ];
-    args.extend(codec_args(cfg, lame));
-    args.extend(vec![
-        "-af".to_string(),
-        format!("aresample={}", cfg.stream_rate),
-        "-ac".to_string(),
-        cfg.stream_channels.to_string(),
-        "-write_id3v1".to_string(),
-        "0".to_string(),
-        "-id3v2_version".to_string(),
-        "0".to_string(),
-        "-fflags".to_string(),
-        "+bitexact".to_string(),
-        "-f".to_string(),
-        cfg.stream_format.clone(),
-        "-".to_string(),
-    ]);
+    if wav {
+        args.extend(vec![
+            "-c:a".to_string(),
+            "pcm_s16le".to_string(),
+            "-f".to_string(),
+            "s16le".to_string(),
+            "-".to_string(),
+        ]);
+    } else {
+        args.extend(codec_args(cfg, lame));
+        args.extend(vec![
+            "-af".to_string(),
+            format!("aresample={}", cfg.stream_rate),
+            "-ac".to_string(),
+            cfg.stream_channels.to_string(),
+            "-write_id3v1".to_string(),
+            "0".to_string(),
+            "-id3v2_version".to_string(),
+            "0".to_string(),
+            "-fflags".to_string(),
+            "+bitexact".to_string(),
+            "-f".to_string(),
+            cfg.stream_format.clone(),
+            "-".to_string(),
+        ]);
+    }
 
     let mut child = Command::new(&cfg.ffmpeg)
         .args(&args)
@@ -222,11 +244,15 @@ pub fn run(shared: Arc<Shared>) {
         log::info(
             "encoder",
             &format!(
-                "{} {} -> {} {}",
+                "{} {} -> {}{}",
                 cfg.rate,
                 cfg.channels,
                 cfg.stream_format,
-                cfg.stream_bitrate
+                if cfg.stream_format == "wav" {
+                    " pcm (no resample)".to_string()
+                } else {
+                    format!(" {}", cfg.stream_bitrate)
+                }
             ),
         );
 

@@ -411,6 +411,7 @@ pub fn mime_for(uri: &str) -> &'static str {
     match name.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
         "flac" => "audio/x-flac",
         "ogg" => "audio/ogg",
+        "wav" => "audio/wav",
         _ => "audio/mpeg",
     }
 }

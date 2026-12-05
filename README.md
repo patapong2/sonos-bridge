@@ -110,8 +110,8 @@ systemctl --user enable --now sonos-bridge
 | `capture_backend` | `auto` | `auto` (parec → ffmpeg → pw-record), `parec`, `ffmpeg`, `pw-record`, `alsa` |
 | `alsa_capture` | – | e.g. `hw:Loopback,1,0` for the `alsa` backend |
 | `rate` / `channels` | `48000` / `2` | capture format |
-| `stream_rate` | `44100` | resampled before encoding (Sonos friendly) |
-| `stream_format` / `stream_bitrate` | `mp3` / `192k` | `mp3` is the safe choice; `flac` works on most players |
+| `stream_rate` | `44100` | resampled before encoding (`mp3`/`flac` only; `wav` is not resampled) |
+| `stream_format` / `stream_bitrate` | `wav` / `192k` | `wav` = low latency (~0.1–0.5 s); `mp3`/`flac` = more buffering, weaker Wi-Fi friendly |
 | `http_port` | `0` (random) | stream port; the actual one is written to `$XDG_RUNTIME_DIR/sonos-bridge/stream_port` |
 | `http_bind` | – | force the LAN IP advertised to the speakers (multi-homed hosts, VPN) |
 | `local_backend` | `auto` | `auto` (loopback module → userspace fallback), `loopback`, `pipe`, `none` |
@@ -124,15 +124,16 @@ Runtime files (per user, mode 700): control socket `ctl.sock`, `stream.token`,
 
 ## Desktop app (GPUI)
 
-`gui/` is a separate crate (own workspace) so the audio core keeps building with
-zero dependencies. It renders with gpui / [gpui-kit](https://gpui-kit.com) and
-drives the daemon over the same JSON API.
+`gui/` is a separate crate (own workspace). The audio core is a library
+(`src/lib.rs`), so the GUI **embeds the daemon**: one executable carries both,
+and starting the GUI starts everything - if no daemon is reachable it spawns
+itself detached (`sonos-bridge-gui --daemon`, setsid), and the routing survives
+closing the window. `--daemon` also runs the daemon headless on its own.
 
 ```sh
 cd gui
 cargo run --bin apicheck -- selftest   # std-only checks, no GPU needed
-# add gpui (+gpui-kit) to gui/Cargo.toml, see gui/NOTES.md
-cargo run --release
+cargo run --release                    # window + daemon, one process tree
 ```
 
 The browser panel (`sonos-bridge open`) offers the same controls and needs no
@@ -148,11 +149,19 @@ your audio. The web panel binds to `127.0.0.1` by default; if you expose it,
 
 ## Latency and sync
 
-Expect roughly **1.5–3 s** of delay to a Sonos player (its own buffering), and
-that this is *not* designed for lip-sync-critical use; the local path adds
-~20–50 ms. Silence is encoded continuously so the "radio" stream never starves
-and Sonos does not drop the connection. Sonos re-clocks the stream on its side,
-so small clock drift is absorbed; after many hours a hiccup can appear, and
+The default `wav` format is the low-latency path: uncompressed PCM is served
+as a plain RIFF/WAV stream, which Sonos treats like a *file* and buffers only
+~0.1 s of, instead of treating it like internet *radio* and buffering seconds.
+Expect roughly **0.1–0.5 s** of end-to-end delay on a healthy LAN (Sonos WAV
+buffering + ~20–50 ms local capture + network), which is comfortable for video.
+If the room stutters on a weak Wi-Fi link, switch to `mp3` (or `flac`) - about
+half the bandwidth - and accept the larger radio buffer (~2–5 s).
+
+This is still *not* designed for lip-sync-critical use (broadcast TV, live
+monitoring); for that, an HDMI connection to a soundbar is the right tool.
+Silence is encoded continuously so the stream never starves and Sonos does not
+drop the connection. Sonos re-clocks the stream on its side, so small clock
+drift is absorbed; after many hours a hiccup can appear, and
 `sonos-bridge play` re-syncs instantly.
 
 A radio stream has to be *constant*, so the pipeline is judged by one number:
@@ -206,7 +215,8 @@ the command dispatcher.
 ## Layout
 
 ```
-src/main.rs      CLI + subcommand dispatch (daemon / start / stop / every verb)
+src/lib.rs      audio core as a library (daemon modules; CLI and GUI share it)
+src/main.rs     CLI + subcommand dispatch (daemon / start / stop / every verb)
 src/daemon.rs    engine threads, signals, pid file, teardown order
 src/router.rs    mode switching: sink registration, default sink, volume
 src/capture.rs   monitor -> PCM (parec / pw-record / ffmpeg / alsa)
@@ -220,5 +230,5 @@ src/web.rs       panel + JSON API      src/ctl.rs  unix socket for the CLI
 src/queues.rs    drop-oldest queue + broadcast log + level meter
 src/{net,xml,json,util,config,sys,api}.rs   plumbing
 web/             panel sources (embedded at build time with include_str!)
-gui/             GPUI desktop front-end (separate crate)
+gui/             GPUI desktop front-end (separate crate, embeds the core)
 ```

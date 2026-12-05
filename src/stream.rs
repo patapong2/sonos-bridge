@@ -57,6 +57,30 @@ pub fn run_server(shared: Arc<Shared>) {
     log::info("stream", "stopped");
 }
 
+/// A 44-byte canonical RIFF/WAVE header for 16-bit PCM at `rate`/`channels`,
+/// with both length fields set to "unknown" (0xFFFFFFFF): the stream never
+/// ends, and Sonos treats that shape as a live file rather than radio.
+pub fn wav_header(rate: u32, channels: u32) -> Vec<u8> {
+    let byte_rate = rate * channels * 2;
+    let block_align = (channels * 2) as u16;
+    let unknown = [0xFFu8, 0xFF, 0xFF, 0xFF];
+    let mut h = Vec::with_capacity(44);
+    h.extend_from_slice(b"RIFF");
+    h.extend_from_slice(&unknown);
+    h.extend_from_slice(b"WAVE");
+    h.extend_from_slice(b"fmt ");
+    h.extend_from_slice(&16u32.to_le_bytes()); // fmt chunk size
+    h.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    h.extend_from_slice(&(channels as u16).to_le_bytes());
+    h.extend_from_slice(&rate.to_le_bytes());
+    h.extend_from_slice(&byte_rate.to_le_bytes());
+    h.extend_from_slice(&block_align.to_le_bytes());
+    h.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    h.extend_from_slice(b"data");
+    h.extend_from_slice(&unknown);
+    h
+}
+
 fn handle(shared: Arc<Shared>, sock: TcpStream, addr: SocketAddr) {
     let _ = sock.set_read_timeout(Some(Duration::from_secs(6)));
     let _ = sock.set_write_timeout(Some(Duration::from_secs(20)));
@@ -84,7 +108,8 @@ fn handle(shared: Arc<Shared>, sock: TcpStream, addr: SocketAddr) {
     let cfg = shared.cfg();
     let is_stream = req.path == shared.stream_path()
         || req.path == "/stream.mp3"
-        || req.path == "/stream.flac";
+        || req.path == "/stream.flac"
+        || req.path == "/stream.wav";
     if !is_stream {
         let _ = net::write_response(&mut w, 404, "Not Found", "text/plain", "not found\n");
         return;
@@ -104,19 +129,33 @@ fn handle(shared: Arc<Shared>, sock: TcpStream, addr: SocketAddr) {
         let _ = net::write_response(&mut w, 403, "Forbidden", "text/plain", "forbidden\n");
         return;
     }
-    let need_align = !req.path.ends_with(".flac");
+    let need_align = req.path.ends_with(".mp3");
     serve(shared, &mut w, &req.path, &peer, need_align);
 }
 
 fn serve(shared: Arc<Shared>, w: &mut TcpStream, path: &str, peer: &str, need_align: bool) {
     let ctype = if path.ends_with(".flac") {
         "audio/flac"
+    } else if path.ends_with(".wav") {
+        "audio/wav"
     } else {
         "audio/mpeg"
     };
     if let Err(e) = net::write_stream_head(w, ctype) {
         log::debug("stream", &format!("header to {}: {}", peer, e));
         return;
+    }
+    // WAV mode carries raw PCM in the log; every connection gets its own RIFF
+    // header first, so a player that (re)connects mid-stream still sees a
+    // valid stream. Plain RIFF with "unknown" (0xFFFFFFFF) size fields, the
+    // same shape low-latency Sonos streaming is known to accept - ffmpeg's
+    // own wav muxer would write RF64 on a pipe, which the player rejects.
+    if path.ends_with(".wav") {
+        let cfg = shared.cfg();
+        if let Err(e) = net::write_chunk(w, &wav_header(cfg.rate, cfg.channels)) {
+            log::debug("stream", &format!("wav header to {}: {}", peer, e));
+            return;
+        }
     }
     let clients = shared.stats.stream_clients.fetch_add(1, Ordering::SeqCst) + 1;
     log::info(
