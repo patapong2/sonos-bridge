@@ -6,6 +6,10 @@ description = "Register as a system audio output on Ubuntu and route it to Sonos
 license = "MIT"
 publish = false
 
+[lib]
+name = "sonos_bridge"
+path = "src/lib.rs"
+
 [[bin]]
 name = "sonos-bridge"
 path = "src/main.rs"

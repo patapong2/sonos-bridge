@@ -21,6 +21,12 @@ gpui = "0.2.2"
 # up, otherwise `cargo build` fails inside a transitive dependency.
 libc = "=0.2.177"
 
+# The audio core, embedded: the GUI links the daemon so one executable
+# carries both. `sonos-bridge-gui --daemon` runs the daemon without a
+# window, and the app spawns itself that way at startup when no daemon is
+# reachable. The core is std-only, so this adds no dependency weight.
+sonos-bridge = { path = ".." }
+
 [profile.release]
 opt-level = 2
 # gpui is large; shipping symbols would double the download for nothing

@@ -16,7 +16,8 @@ use gpui::{
     MouseButton, ParentElement, Render, Timer, Window, WindowControlArea,
 };
 use sonos_bridge_gui::{
-    checks as api_checks, command, locate, picked, routing_to_sonos, state, PlayerInfo, Snapshot,
+    checks as api_checks, command, ensure_daemon, locate, picked, routing_to_sonos, state,
+    PlayerInfo, Snapshot,
 };
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -183,12 +184,17 @@ impl BridgeView {
     }
 
     fn start_daemon(&mut self) {
-        // the same code path `apicheck start` runs, so a terminal can prove
-        // whether the failure is the binary lookup or the daemon itself
+        // the embedded daemon first: this binary carries the audio core, so
+        // it can always start one (and `apicheck` proves the same path from a
+        // terminal). The standalone-binary lookup stays as a fallback, e.g.
+        // for a GUI built without the core linked in.
         self.status = String::from("starting the daemon...");
         let notes = self.notes.clone();
         std::thread::spawn(move || {
-            let msg = locate::start_daemon().unwrap_or_else(|e| e);
+            let msg = match ensure_daemon() {
+                Ok(m) => m,
+                Err(e) => locate::start_daemon().unwrap_or_else(|_| format!("daemon: {}", e)),
+            };
             notes.lock().unwrap().push(msg);
         });
     }

@@ -26,16 +26,23 @@ fn main() {
     }
 
     if arg == "start" {
-        // exactly what the panel's "Start daemon" button does
-        match sonos_bridge_gui::locate::start_daemon() {
+        // exactly what the panel's "Start daemon" button does: embedded daemon
+        // first, standalone binary as fallback
+        match sonos_bridge_gui::ensure_daemon() {
             Ok(msg) => {
                 println!("{msg}");
                 std::process::exit(0);
             }
-            Err(e) => {
-                eprintln!("{e}");
-                std::process::exit(1);
-            }
+            Err(e) => match sonos_bridge_gui::locate::start_daemon() {
+                Ok(msg) => {
+                    println!("{msg} (standalone binary)");
+                    std::process::exit(0);
+                }
+                Err(e2) => {
+                    eprintln!("embedded: {e}\nstandalone: {e2}");
+                    std::process::exit(1);
+                }
+            },
         }
     }
 

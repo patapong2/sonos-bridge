@@ -1,12 +1,17 @@
 # sonos-bridge-gui (GPUI front-end)
 
-A GPU-accelerated desktop panel for the daemon. It is a **thin client**: it only
-reads `GET /api/state` and posts commands to the daemon, so the audio path never
-depends on the window.
+A GPU-accelerated desktop panel with the **daemon integrated**: the GUI links
+the audio core (`sonos-bridge = { path = ".." }`, std-only) and on startup
+spawns *itself* detached (`--daemon`, setsid) when no daemon is reachable, so
+launching the app is the only step - and the daemon outlives the window.
+`sonos-bridge-gui --daemon` runs the daemon headless. The window itself stays
+a thin client: it reads `GET /api/state` and posts commands to the daemon.
 
 ```
-sonos-bridge daemon  ── HTTP/JSON 127.0.0.1:8688 ──>  sonos-bridge-gui (gpui)
-                                        └──────────>  browser panel / CLI
+sonos-bridge-gui  ── spawns, detached ──►  sonos-bridge-gui --daemon
+        │                                          │
+        └──────── HTTP/JSON 127.0.0.1:8688 ────────┘
+   (browser panel / CLI can drive the same daemon too)
 ```
 
 ## 1. Verify the std-only half first (no gpui needed)
@@ -31,7 +36,7 @@ which is why the two window bugs below can be pinned down from a terminal.
 `Cargo.toml` already depends on `gpui = "0.2.2"` (the released crates.io build,
 verified compiling on Ubuntu 25.04 / Wayland) plus `libc = "=0.2.177"` (pinned
 because xattr 0.2.3, pulled in by gpui's dep chain, breaks against
-libc >= 0.2.178).
+libc >= 0.2.178), plus `sonos-bridge = { path = ".." }` (the embedded daemon).
 
 ### Ubuntu system packages
 
@@ -46,19 +51,19 @@ sudo apt install build-essential pkg-config \
 ### ~/.cargo owned by root?
 
 On this box `~/.cargo` was created root-owned by an earlier `sudo cargo` run, so
-crate downloads fail with "permission denied". Workaround: point cargo at a
-user-writable directory (the dev build below does this automatically):
+crate downloads fail with "permission denied". Two pieces make builds work here
+without root:
 
-```sh
-export CARGO_HOME=/tmp/gpui-probe/cargo
-export CARGO_TARGET_DIR=/tmp/gpui-probe/probe/target
-export RUSTFLAGS="-C link-arg=-L/tmp/gpui-probe/lib"
-```
+* `CARGO_HOME=$HOME/.cargo-user` - a user-writable cargo home (`install.sh`
+  picks this up automatically when `~/.cargo` is not writable).
+* `gui/.cargo/config.toml` adds `-C link-arg=-L$HOME/.local/share/sonos-bridge/
+  linklibs`, which holds unversioned `.so` symlinks (`libxkbcommon.so` ->
+  `libxkbcommon.so.0` etc.) to the runtime libraries. On Ubuntu 26.04 only the
+  `libxkbcommon` link stubs are actually missing; `sudo apt install
+  libxkbcommon-dev libxkbcommon-x11-dev` makes the config.toml entry optional.
 
-`/tmp/gpui-probe/lib` contains unversioned `.so` symlinks (libxcb.so →
-libxcb.so.1, etc.) extracted from the matching `-dev` debs, so the linker can
-find `-lxcb` etc. without root.  At *runtime* only the normal runtime packages
-are needed (already installed), so the installed binary runs with no flags.
+At *runtime* only the normal runtime packages are needed (already installed),
+so the installed binary runs with no flags.
 
 ## 3. Build / run
 

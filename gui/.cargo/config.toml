@@ -1,0 +1,7 @@
+# Ubuntu 26.04 ships the libxkbcommon runtime (.so.0) but the unversioned
+# linker stubs come from the -dev packages. Until
+#   sudo apt install libxkbcommon-dev libxkbcommon-x11-dev
+# is run, point the linker at user-owned symlinks to the runtime libraries
+# (see gui/NOTES.md). Harmless once the -dev packages are installed.
+[build]
+rustflags = ["-C", "link-arg=-L/home/shenx/.local/share/sonos-bridge/linklibs"]

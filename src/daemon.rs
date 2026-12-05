@@ -92,7 +92,11 @@ pub fn stop_daemon() -> Res<String> {
 }
 
 /// Launch the daemon in the background (detached via setsid when available).
-pub fn spawn_detached(extra: &[String]) -> Res<u32> {
+/// Spawn this executable detached as a daemon, waiting for its control
+/// socket to come up. `mode` is the subcommand the child is started with:
+/// the CLI passes "daemon", while the GPUI front-end (which embeds this
+/// core) passes "--daemon" so a single binary carries both sides.
+pub fn spawn_detached_with(mode: &str, extra: &[String]) -> Res<u32> {
     let exe = std::env::current_exe().map_err(estr)?;
     let logf = config::log_path();
     let file = std::fs::OpenOptions::new()
@@ -110,7 +114,7 @@ pub fn spawn_detached(extra: &[String]) -> Res<u32> {
         .is_ok()
     {
         let mut cmd = std::process::Command::new("setsid");
-        cmd.arg(&exe).arg("daemon");
+        cmd.arg(&exe).arg(mode);
         for e in extra {
             cmd.arg(e);
         }
@@ -120,7 +124,7 @@ pub fn spawn_detached(extra: &[String]) -> Res<u32> {
         cmd.spawn().map_err(estr)?
     } else {
         let mut cmd = std::process::Command::new(&exe);
-        cmd.arg("daemon");
+        cmd.arg(mode);
         for e in extra {
             cmd.arg(e);
         }
@@ -145,6 +149,11 @@ pub fn spawn_detached(extra: &[String]) -> Res<u32> {
         ),
     );
     Ok(pid)
+}
+
+/// Same as `spawn_detached`, for the CLI's own subcommand.
+pub fn spawn_detached(extra: &[String]) -> Res<u32> {
+    spawn_detached_with("daemon", extra)
 }
 
 pub fn ensure_running(extra: &[String]) -> Res<()> {

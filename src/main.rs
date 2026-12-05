@@ -1,37 +1,17 @@
 #![allow(dead_code)] // small std-only helpers kept for completeness
 
-//! sonos-bridge - register as a system audio output on Ubuntu and route that
-//! audio to Sonos speakers, or straight back to the normal speakers.
+//! sonos-bridge - CLI dispatcher for the audio core (`src/lib.rs`).
 //!
 //! The daemon owns the audio graph; every front-end (this CLI, the web panel,
-//! the GPUI desktop app) drives it through the same command handler.
+//! the GPUI desktop app - which embeds this same core) drives it through the
+//! same command handler.
+//!
+//! Run:  cargo run --release -- <command>   (see: sonos-bridge help)
 
-mod api;
-mod capture;
-mod cmds;
-mod config;
-mod ctl;
-mod daemon;
-mod encoder;
-mod json;
-mod local;
-mod log;
-mod net;
-mod pulse;
-mod queues;
-mod router;
-mod selftest;
-mod sonos;
-mod state;
-mod stream;
-mod sys;
-mod util;
-mod web;
-mod xml;
+use sonos_bridge::{cmds, config, ctl, daemon, selftest, web};
 
-/// single source of truth: the crate version in Cargo.toml. A hand-written
-/// literal here is how a release ends up reporting the wrong number.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// re-exported so the CLI and the library never disagree on the version.
+pub use sonos_bridge::VERSION;
 
 /// `--sink foo` style options, mapped onto config keys.
 const FLAGS: [(&str, &str); 14] = [

@@ -13,6 +13,12 @@ for a in "$@"; do
   esac
 done
 
+# ~/.cargo can end up root-owned from an earlier `sudo cargo` run, which makes
+# crate downloads fail. Fall back to a user-writable cargo home when one exists.
+if [ ! -w "$HOME/.cargo" ] && [ -d "$HOME/.cargo-user" ]; then
+  export CARGO_HOME="$HOME/.cargo-user"
+fi
+
 say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1m!!\033[0m %s\n' "$*" >&2; }
 

@@ -225,6 +225,23 @@ pub fn command(base: &str, line: &str) -> Result<String, String> {
     .map(|s| s.trim().to_string())
 }
 
+/// Daemon integration: make sure the audio core is running.
+///
+/// The daemon is *this* binary re-executed detached with `--daemon` (the core
+/// crate is linked in, so the GUI is self-contained: one executable carries
+/// the daemon and the window). The spawn itself is the core's own tested
+/// `spawn_detached_with`: setsid detaches it from the GUI's session, so the
+/// audio routing survives closing the window, and its output goes to the
+/// daemon's log file.
+pub fn ensure_daemon() -> Result<String, String> {
+    if sonos_bridge::ctl::reachable() {
+        return Ok("daemon already running".to_string());
+    }
+    sonos_bridge::daemon::spawn_detached_with("--daemon", &[])
+        .map(|pid| format!("daemon started (pid {}, embedded)", pid))
+        .map_err(|e| format!("could not start the embedded daemon: {}", e))
+}
+
 pub fn checks(base: &str) -> Result<Vec<(bool, String, String)>, String> {
     let body = http_get(base, "/api/check", Duration::from_millis(3000))?;
     let v = parse(&body)?;
