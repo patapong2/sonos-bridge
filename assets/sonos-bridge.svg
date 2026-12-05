@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- Sonos Bridge: a speaker beaming audio across to a receiver -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f7f9fc"/>
+      <stop offset="1" stop-color="#e8edf5"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)" stroke="#c9d4e3" stroke-width="2"/>
+  <!-- speaker body -->
+  <path d="M28 52 h14 l16 -14 v52 l-16 -14 H28 z" fill="#3b82f6"/>
+  <!-- sound waves -->
+  <path d="M68 46 q10 18 0 36" fill="none" stroke="#3b82f6" stroke-width="7" stroke-linecap="round"/>
+  <path d="M82 36 q18 28 0 56" fill="none" stroke="#60a5fa" stroke-width="7" stroke-linecap="round"/>
+  <path d="M96 27 q26 37 0 74" fill="none" stroke="#93c5fd" stroke-width="7" stroke-linecap="round"/>
+</svg>

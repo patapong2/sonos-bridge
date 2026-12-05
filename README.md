@@ -92,6 +92,19 @@ Prefer picking the device by hand, like any other output? Set
 route is active but the default output is left alone - select **"Sonos Bridge"**
 in GNOME *Settings → Sound → Output*.
 
+### Install as a system package (.deb)
+
+```sh
+./scripts/package-deb.sh                            # -> dist/sonos-bridge_<ver>_amd64.deb
+sudo apt install ./dist/sonos-bridge_*.deb
+```
+
+One package carries both binaries (`/usr/bin/sonos-bridge` and the GUI,
+which embeds the daemon), the "Sonos Bridge" menu entry and an icon, and
+depends on `ffmpeg` + `pulseaudio-utils` + the GUI's X/Wayland libs.
+Launch **Sonos Bridge** from the app menu - it starts everything itself.
+Remove with `sudo apt remove sonos-bridge`.
+
 ### Run at login (systemd user unit)
 
 ```sh
