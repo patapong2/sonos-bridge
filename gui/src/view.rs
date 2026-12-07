@@ -350,12 +350,13 @@ fn titlebar() -> impl IntoElement {
                         .bg(rgb(ACCENT)),
                 )
                 .child(div().text_sm().font_weight(FontWeight::BOLD).child("sonos-bridge"))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(MUTED))
-                        .child("drag here to move the window"),
-                ),
+                // version instead of a drag hint: the whole strip is already
+                // a drag area (WindowControlArea::Drag above), so the hint
+                // was redundant text taking up titlebar space
+                .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
+                    "v{}",
+                    env!("CARGO_PKG_VERSION")
+                ))),
         )
         .child(win_btn(
             "win-min",
