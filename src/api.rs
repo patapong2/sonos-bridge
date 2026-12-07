@@ -108,6 +108,10 @@ pub fn state_json(shared: &Arc<Shared>) -> String {
         "stream_clients",
         shared.stats.stream_clients.load(Ordering::Relaxed) as i64,
     );
+    o.num(
+        "stream_resyncs",
+        shared.stats.stream_resyncs.load(Ordering::Relaxed) as i64,
+    );
     o.num("capture_pid", shared.capture_pid.load(Ordering::Relaxed) as i64);
     o.num("encoder_pid", shared.encoder_pid.load(Ordering::Relaxed) as i64);
     o.num("local_pid", shared.local_pid.load(Ordering::Relaxed) as i64);

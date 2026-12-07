@@ -127,6 +127,11 @@ pub struct Config {
     // sonos stream
     pub stream_format: String,
     pub stream_bitrate: String,
+    /// How far behind the live edge a player may drift before the stream
+    /// server hangs up on it so it re-buffers from the live edge.  Without
+    /// this, any hiccup leaves the player permanently behind and the audible
+    /// delay only ever grows.  0 disables the check.
+    pub max_lag_seconds: u32,
     pub http_host: String,
     pub http_port: u16,
     pub http_bind: String,
@@ -162,6 +167,7 @@ impl Default for Config {
             stream_channels: 2,
             stream_format: "wav".to_string(),
             stream_bitrate: "192k".to_string(),
+            max_lag_seconds: 3,
             http_host: "0.0.0.0".to_string(),
             http_port: 0,
             http_bind: String::new(),
@@ -223,6 +229,9 @@ impl Config {
         if self.stream_format != "mp3" && self.stream_format != "flac" && self.stream_format != "wav" {
             return Err(estr("stream_format must be wav, mp3 or flac"));
         }
+        if self.max_lag_seconds > 60 {
+            return Err(estr("max_lag_seconds must be 0..60 (0 disables the check)"));
+        }
         let br = self.stream_bitrate.replace("k", "");
         let br: u32 = br.parse().map_err(|_| estr("stream_bitrate must look like 128k/192k/320k"))?;
         if !(32..=320).contains(&br) {
@@ -256,6 +265,9 @@ impl Config {
             }
             "stream_format" => self.stream_format = v.to_ascii_lowercase(),
             "stream_bitrate" => self.stream_bitrate = v.to_ascii_lowercase(),
+            "max_lag_seconds" => {
+                self.max_lag_seconds = v.parse().map_err(|_| estr("max_lag_seconds must be a number"))?
+            }
             "http_host" => self.http_host = v,
             "http_port" => self.http_port = v.parse().map_err(|_| estr("http_port must be a number"))?,
             "http_bind" => self.http_bind = v,
@@ -332,6 +344,7 @@ impl Config {
              stream_channels = {stream_channels}\n\
              stream_format = {stream_format}\n\
              stream_bitrate = {stream_bitrate}\n\
+             max_lag_seconds = {max_lag_seconds}\n\
              http_host = {http_host}\n\
              http_port = {http_port}\n\
              http_bind = {http_bind}\n\
@@ -353,6 +366,7 @@ impl Config {
             stream_channels = self.stream_channels,
             stream_format = self.stream_format,
             stream_bitrate = self.stream_bitrate,
+            max_lag_seconds = self.max_lag_seconds,
             http_host = self.http_host,
             http_port = self.http_port,
             http_bind = self.http_bind,

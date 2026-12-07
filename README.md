@@ -125,6 +125,7 @@ systemctl --user enable --now sonos-bridge
 | `rate` / `channels` | `48000` / `2` | capture format |
 | `stream_rate` | `44100` | resampled before encoding (`mp3`/`flac` only; `wav` is not resampled) |
 | `stream_format` / `stream_bitrate` | `wav` / `192k` | `wav` = low latency (~0.1–0.5 s); `mp3`/`flac` = more buffering, weaker Wi-Fi friendly |
+| `max_lag_seconds` | `3` | hang up on a player that drifts further behind the live edge, so it re-buffers and the delay resets; `0` disables (delay can creep up over time) |
 | `http_port` | `0` (random) | stream port; the actual one is written to `$XDG_RUNTIME_DIR/sonos-bridge/stream_port` |
 | `http_bind` | – | force the LAN IP advertised to the speakers (multi-homed hosts, VPN) |
 | `local_backend` | `auto` | `auto` (loopback module → userspace fallback), `loopback`, `pipe`, `none` |
@@ -169,6 +170,17 @@ Expect roughly **0.1–0.5 s** of end-to-end delay on a healthy LAN (Sonos WAV
 buffering + ~20–50 ms local capture + network), which is comfortable for video.
 If the room stutters on a weak Wi-Fi link, switch to `mp3` (or `flac`) - about
 half the bandwidth - and accept the larger radio buffer (~2–5 s).
+
+**If the delay grows the longer it plays** (e.g. ~3 s at first, ~10 s after a
+while), that is the latency ratchet: after any network hiccup the player is
+left behind the live edge, and since Sonos consumes the stream at exactly
+playback rate it never catches up on its own. The bridge caps this with
+`max_lag_seconds` (default 3): a player that drifts further than that behind
+the live edge is hung up on, reconnects, and starts over at the live edge -
+the delay resets to the start-up buffer at the cost of a one-second-ish gap.
+`status` counts these as `lag resyncs`. On a weak link with `mp3`, where the
+player legitimately buffers a few seconds, raise the limit (e.g. `8`) or set
+it to `0` to disable the cap.
 
 This is still *not* designed for lip-sync-critical use (broadcast TV, live
 monitoring); for that, an HDMI connection to a soundbar is the right tool.

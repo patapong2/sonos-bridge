@@ -168,7 +168,37 @@ fn serve(shared: Arc<Shared>, w: &mut TcpStream, path: &str, peer: &str, need_al
     let mut last_data = Instant::now();
     let mut sent: u64 = 0;
 
+    // Latency ratchet: a new connection starts at the live edge, but after any
+    // hiccup (Wi-Fi burst, busy machine, slow socket) this player is left
+    // behind it - and since the player consumes exactly at playback rate it
+    // never catches up on its own, so the audible delay only ever grows
+    // (measured: ~3 s at start, ~10 s after a while). Cap how far behind the
+    // live edge a reader may drift: past the limit we hang up, and the player
+    // reconnects to a fresh connection that starts at the live edge again,
+    // resetting the delay to the start-up buffer. Costs a short gap on
+    // resync; `max_lag_seconds = 0` turns the cap off.
+    let cfg = shared.cfg();
+    let max_lag = cfg.max_lag_seconds as u64;
+    let bps = crate::state::stream_bytes_per_s(&cfg);
+
     while shared.running() {
+        if max_lag > 0 && bps > 0 {
+            let behind = shared.log.total().saturating_sub(pos);
+            if behind / bps > max_lag {
+                log::info(
+                    "stream",
+                    &format!(
+                        "{} lagged {:.1}s behind the live edge (limit {}s) - \
+                         hanging up so it re-buffers from the live edge",
+                        peer,
+                        behind as f64 / bps as f64,
+                        max_lag
+                    ),
+                );
+                shared.stats.stream_resyncs.fetch_add(1, Ordering::Relaxed);
+                break;
+            }
+        }
         let (np, data) = shared.log.read_from(pos, 8192);
         if data.is_empty() {
             if np != pos {

@@ -627,6 +627,13 @@ pub fn run() -> i32 {
             && !cfg3.set("nope", "1").unwrap_or(true)
             && cfg3.stream_format == "flac",
     );
+    check(
+        "config: max_lag_seconds parses and is bounded",
+        cfg3.set("max_lag_seconds", "5").unwrap_or(false) && cfg3.max_lag_seconds == 5,
+    );
+    let mut cfg4 = Config::default();
+    cfg4.max_lag_seconds = 61;
+    check("config: rejects absurd max_lag_seconds", cfg4.validate().is_err());
 
     // ---- command dispatch ------------------------------------------------ //
     cfg3.stream_token = "tok".to_string();

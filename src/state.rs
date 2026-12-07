@@ -66,6 +66,9 @@ pub struct Stats {
     pub pad_bytes: AtomicU64,
     pub sonos_plays: AtomicU64,
     pub stream_clients: AtomicU32,
+    /// players we hung up on for drifting too far behind the live edge
+    /// (see `max_lag_seconds`) - each one is a latency reset, not a failure
+    pub stream_resyncs: AtomicU64,
     pub started_ms: AtomicU64,
 }
 

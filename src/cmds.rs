@@ -169,7 +169,7 @@ pub fn run(shared: &Arc<Shared>, line: &str) -> (bool, String) {
                 }
             ));
             out.push_str(&format!(
-                "stream        : {} ({} {}, {} client(s), produced {:.1} s)\n",
+                "stream        : {} ({} {}, {} client(s), produced {:.1} s, lag resyncs {})\n",
                 util::redact(&shared.stream_url(), &cfg.stream_token),
                 cfg.stream_format,
                 if cfg.stream_format == "wav" {
@@ -180,7 +180,8 @@ pub fn run(shared: &Arc<Shared>, line: &str) -> (bool, String) {
                 shared.stats.stream_clients.load(Ordering::Relaxed),
                 // how much audio the encoder has produced in total, in seconds
                 // of playback: the byte log divided by the encoded byte rate
-                shared.log.total() as f64 / crate::state::stream_bytes_per_s(&cfg) as f64
+                shared.log.total() as f64 / crate::state::stream_bytes_per_s(&cfg) as f64,
+                shared.stats.stream_resyncs.load(Ordering::Relaxed)
             ));
             out.push_str(&format!(
                 "capture       : backend={} pid={} queue={} dropped={} -> encoder fed={} (silence {} s)\n",
