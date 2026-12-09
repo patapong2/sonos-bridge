@@ -108,6 +108,19 @@ fn handle(shared: Arc<Shared>, sock: TcpStream, addr: SocketAddr) {
         Err(_) => return,
     };
 
+    {
+        // request trace: which method/headers players actually send (Sonos
+        // probes differ between firmwares; needed when tuning the announcement)
+        let mut hdrs = String::new();
+        for (k, v) in req.headers.iter().take(14) {
+            hdrs.push_str(&format!("{}{}: {}", if hdrs.is_empty() { "" } else { ", " }, k, v));
+        }
+        log::info(
+            "stream",
+            &format!("{} {} {}{} headers [{}]", peer, req.method, req.path, if req.query.is_empty() { String::new() } else { format!("?{}", req.query) }, hdrs),
+        );
+    }
+
     if req.path == "/check" {
         let _ = net::write_response(&mut w, 200, "OK", "text/plain", "sonos-bridge\n");
         return;
@@ -195,6 +208,8 @@ fn serve(shared: Arc<Shared>, w: &mut TcpStream, path: &str, peer: &str, need_al
     let mut synced = !need_align;
     let mut last_data = Instant::now();
     let mut sent: u64 = 0;
+    let t0 = Instant::now();
+    let mut last_report = Instant::now();
 
     // Latency ratchet: a new connection starts at the live edge, but after any
     // hiccup (Wi-Fi burst, busy machine, slow socket) this player is left
@@ -225,6 +240,23 @@ fn serve(shared: Arc<Shared>, w: &mut TcpStream, path: &str, peer: &str, need_al
                 shared.stats.stream_resyncs.fetch_add(1, Ordering::Relaxed);
                 break;
             }
+        }
+        // per-connection telemetry: how fast is the player actually draining
+        // the stream, and how far behind the live edge is it right now
+        if last_report.elapsed() > Duration::from_secs(5) {
+            last_report = Instant::now();
+            let behind = shared.log.total().saturating_sub(pos);
+            log::debug(
+                "stream",
+                &format!(
+                    "{} tel: {:.1}s conn, {} B sent ({:.0} B/s), behind {:.2}s",
+                    peer,
+                    t0.elapsed().as_secs_f64(),
+                    sent,
+                    sent as f64 / t0.elapsed().as_secs_f64().max(0.001),
+                    behind as f64 / bps.max(1) as f64
+                ),
+            );
         }
         let (np, data) = shared.log.read_from(pos, 8192);
         if data.is_empty() {

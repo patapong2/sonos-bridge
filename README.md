@@ -124,7 +124,7 @@ systemctl --user enable --now sonos-bridge
 | `alsa_capture` | – | e.g. `hw:Loopback,1,0` for the `alsa` backend |
 | `rate` / `channels` | `48000` / `2` | capture format |
 | `stream_rate` | `44100` | resampled before encoding (`mp3`/`flac` only; `wav` is not resampled) |
-| `stream_format` / `stream_bitrate` | `wav` / `192k` | `wav` = low latency (~0.1–0.5 s); `mp3`/`flac` = more buffering, weaker Wi-Fi friendly |
+| `stream_format` / `stream_bitrate` | `wav` / `192k` | `wav` = the low-latency delivery shape (see *Latency and sync*); `mp3`/`flac` = half the bandwidth, larger player buffer, weaker Wi-Fi friendly |
 | `max_lag_seconds` | `3` | hang up on a player that drifts further behind the live edge, so it re-buffers and the delay resets; `0` disables (delay can creep up over time) |
 | `wav_chunked` | `false` | serve WAV as a chunked stream instead of the low-latency file shape (huge `Content-Length`); only needed for a player that rejects the file shape |
 | `http_port` | `0` (random) | stream port; the actual one is written to `$XDG_RUNTIME_DIR/sonos-bridge/stream_port` |
@@ -179,8 +179,25 @@ Windows path:
   info, not an `audioBroadcast` (radio station) item - Sonos buffers radio
   items for seconds no matter what the HTTP shape says.
 
-Expect roughly **0.1–0.5 s** of end-to-end delay on a healthy LAN (Sonos WAV
-buffering + ~20–50 ms local capture + network), which is comfortable for video.
+The bridge side of that path is measurably ~0: per-connection telemetry shows
+the speaker draining the stream at exactly playback rate from the live edge
+(`behind 0.00 s`), so nothing accumulates between the app and the network.
+
+Be aware, though, that the **speaker's own playback buffer is not something the
+bridge can shrink**. Measured on a Sonos Beam (firmware 95.x): the bridge hands
+over audio captured milliseconds ago, yet the audible delay is ~2–3 s. That
+buffer is inside Sonos - it is the same ~1–3 s every UPnP/DLNA push renderer
+sees (Sonos's AirPlay 2 path is a "strict 2 s"), and swyh-rs's own issue
+tracker reports the same numbers on Sonos; its sub-second reports come from
+non-Sonos speakers. What you *can* do about the remainder:
+
+* in the Sonos app, turn off **Night Mode**, **Speech Enhancement** and
+  **Surround** for the room - the soundbar DSP adds processing delay;
+* for video, compensate on the player side instead: `mpv --audio-delay=-2.5`
+  (or VLC's audio synchronization offset) plays the audio ahead so it lands
+  in sync despite the speaker buffer;
+* a wired Ethernet link to the speaker trims jitter, not the buffer itself.
+
 If the room stutters on a weak Wi-Fi link, switch to `mp3` (or `flac`) - about
 half the bandwidth - and accept the larger radio buffer (~2–5 s).
 
