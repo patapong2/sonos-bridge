@@ -1,7 +1,13 @@
 //! Capture side: read raw PCM out of the virtual sink's monitor.
 //!
-//! We do not link libpulse: `parec` / `pw-record` / `ffmpeg` all give us the
+//! We do not link libpulse: `pw-record` / `parec` / `ffmpeg` all give us the
 //! same s16le stream and are present on essentially every Ubuntu desktop.
+//!
+//! Order matters for latency: `pw-record` talks natively to PipeWire and
+//! delivers audio smoothly (~20 ms quantum). `parec` goes through the
+//! pulse-compat layer, which on PipeWire delivers in 64 KiB bursts every
+//! ~341 ms with a multi-second stall at startup — and a Sonos player reacts
+//! to that burstiness by growing its own buffer, adding seconds of delay.
 
 use std::io::{BufReader, Read};
 use std::process::{Child, ChildStderr, Command, Stdio};
@@ -71,20 +77,18 @@ fn candidates(cfg: &Config) -> Vec<Candidate> {
     let pwrec = || Candidate {
         name: "pw-record",
         bin: "pw-record".to_string(),
-        args: {
-            let mut a = vec![
-                "--rate".to_string(),
-                cfg.rate.to_string(),
-                "--channels".to_string(),
-                cfg.channels.to_string(),
-                "--format".to_string(),
-                "s16le".to_string(),
-                "--target".to_string(),
-                monitor.clone(),
-            ];
-            a.extend(vec!["--file".to_string(), "-".to_string()]);
-            a
-        },
+        args: vec![
+            "--rate".to_string(),
+            cfg.rate.to_string(),
+            "--channels".to_string(),
+            cfg.channels.to_string(),
+            "--format".to_string(),
+            "s16".to_string(),
+            "--raw".to_string(),
+            "--target".to_string(),
+            monitor.clone(),
+            "-".to_string(),
+        ],
     };
     let alsa = || Candidate {
         name: "alsa",
@@ -117,9 +121,10 @@ fn candidates(cfg: &Config) -> Vec<Candidate> {
             if !cfg.alsa_capture.is_empty() {
                 out.push(alsa());
             }
+            // native PipeWire first: smooth delivery, see module docs
+            out.push(pwrec());
             out.push(parec());
             out.push(ff_pulse());
-            out.push(pwrec());
         }
     }
     out
