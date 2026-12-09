@@ -126,6 +126,7 @@ systemctl --user enable --now sonos-bridge
 | `stream_rate` | `44100` | resampled before encoding (`mp3`/`flac` only; `wav` is not resampled) |
 | `stream_format` / `stream_bitrate` | `wav` / `192k` | `wav` = low latency (~0.1–0.5 s); `mp3`/`flac` = more buffering, weaker Wi-Fi friendly |
 | `max_lag_seconds` | `3` | hang up on a player that drifts further behind the live edge, so it re-buffers and the delay resets; `0` disables (delay can creep up over time) |
+| `wav_chunked` | `false` | serve WAV as a chunked stream instead of the low-latency file shape (huge `Content-Length`); only needed for a player that rejects the file shape |
 | `http_port` | `0` (random) | stream port; the actual one is written to `$XDG_RUNTIME_DIR/sonos-bridge/stream_port` |
 | `http_bind` | – | force the LAN IP advertised to the speakers (multi-homed hosts, VPN) |
 | `local_backend` | `auto` | `auto` (loopback module → userspace fallback), `loopback`, `pipe`, `none` |
@@ -166,6 +167,18 @@ your audio. The web panel binds to `127.0.0.1` by default; if you expose it,
 The default `wav` format is the low-latency path: uncompressed PCM is served
 as a plain RIFF/WAV stream, which Sonos treats like a *file* and buffers only
 ~0.1 s of, instead of treating it like internet *radio* and buffering seconds.
+Two details do that work, both mirroring what swyh-rs does on its sub-second
+Windows path:
+
+* the HTTP response announces a huge finite `Content-Length` instead of
+  `Transfer-Encoding: chunked` - a chunked body reads as a live radio
+  broadcast and Sonos buys itself ~3 s of resilience buffer before it starts,
+  a file-shaped body starts with its minimal file buffer (`wav_chunked = true`
+  restores the chunked framing);
+* the DIDL metadata announces a `musicTrack` item with `DLNA.ORG_PN` protocol
+  info, not an `audioBroadcast` (radio station) item - Sonos buffers radio
+  items for seconds no matter what the HTTP shape says.
+
 Expect roughly **0.1–0.5 s** of end-to-end delay on a healthy LAN (Sonos WAV
 buffering + ~20–50 ms local capture + network), which is comfortable for video.
 If the room stutters on a weak Wi-Fi link, switch to `mp3` (or `flac`) - about

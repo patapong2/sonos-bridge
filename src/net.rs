@@ -424,6 +424,27 @@ pub fn write_last_chunk<W: Write>(w: &mut W) {
     let _ = w.flush();
 }
 
+/// Start of a 200 response delivered as a (seemingly) very long *file*:
+/// a huge finite `Content-Length` instead of `Transfer-Encoding: chunked`.
+///
+/// Players classify a live source by the shape of the HTTP response. A
+/// chunked body reads as an internet *radio* broadcast and the player buys
+/// itself seconds of resilience buffer before it starts; a body with a
+/// Content-Length reads as a file and starts playing with a minimal buffer.
+/// This is exactly how swyh-rs keeps its latency under a second on Windows:
+/// its "NotChunked" stream sizes answer with `Content-Length: u32::MAX-1` /
+/// `u64::MAX-1` and the stream never chunks, however long it runs.
+pub fn write_live_head_file<W: Write>(w: &mut W, content_type: &str, content_len: u64) -> Res<()> {
+    let resp = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\n\
+         TransferMode.dlna.org: Streaming\r\nCache-Control: no-cache, no-store\r\n\
+         Pragma: no-cache\r\nicy-name: sonos-bridge\r\nConnection: close\r\n\r\n",
+        content_type, content_len
+    );
+    w.write_all(resp.as_bytes()).map_err(estr)?;
+    w.flush().map_err(estr)
+}
+
 /// Start of a chunked 200 response.
 pub fn write_stream_head<W: Write>(w: &mut W, content_type: &str) -> Res<()> {
     let resp = format!(

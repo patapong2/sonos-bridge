@@ -348,17 +348,17 @@ pub fn run() -> i32 {
     );
     let hdr = stream::wav_header(48000, 2);
     check(
-        "wav: 44-byte RIFF header with unknown sizes",
+        "wav: 44-byte RIFF header with enormous-but-finite sizes",
         hdr.len() == 44
             && &hdr[0..4] == b"RIFF"
             && &hdr[8..12] == b"WAVE"
-            && hdr[4..8] == [0xFF, 0xFF, 0xFF, 0xFF]
+            && u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) == u32::MAX
             && &hdr[12..16] == b"fmt "
             && u16::from_le_bytes([hdr[22], hdr[23]]) == 2
             && u32::from_le_bytes([hdr[24], hdr[25], hdr[26], hdr[27]]) == 48000
             && u32::from_le_bytes([hdr[28], hdr[29], hdr[30], hdr[31]]) == 192000
             && &hdr[36..40] == b"data"
-            && hdr[40..44] == [0xFF, 0xFF, 0xFF, 0xFF],
+            && u32::from_le_bytes([hdr[40], hdr[41], hdr[42], hdr[43]]) == u32::MAX - 36,
     );
 
     let q = crate::queues::ByteQueue::new(10);
@@ -564,8 +564,82 @@ pub fn run() -> i32 {
         !net::chunked_complete(b"3\r\nabc\r\n") && net::chunked_complete(b"3\r\nabc\r\n0\r\n\r\n"),
     );
 
+    // ---- file-shaped wav delivery ---------------------------------------- //
+    // The low-latency contract with Sonos: the WAV path answers with a huge
+    // finite Content-Length (no chunked framing), the RIFF header, then raw
+    // PCM - the shape that makes the player treat the source as a file.
+    {
+        use std::io::{Read, Write};
+        use std::net::TcpStream;
+        let mut cfg = Config::default();
+        cfg.http_host = "127.0.0.1".to_string();
+        cfg.http_port = 0;
+        cfg.stream_token = "selftest".to_string();
+        let shared = state::Shared::new(cfg);
+        let srv = shared.clone();
+        let h = std::thread::spawn(move || stream::run_server(srv));
+        let mut port = 0u32;
+        for _ in 0..100 {
+            port = shared.stream_port.load(std::sync::atomic::Ordering::Relaxed);
+            if port != 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let mut got = String::new();
+        let mut body = Vec::new();
+        if port != 0 {
+            if let Ok(mut s) = TcpStream::connect(("127.0.0.1", port as u16)) {
+                let _ = s.set_read_timeout(Some(Duration::from_millis(1500)));
+                let _ = s.write_all(
+                    b"GET /stream.wav?t=selftest HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+                );
+                std::thread::sleep(Duration::from_millis(150));
+                shared.log.push(&[9, 8, 7, 6, 5, 4, 3, 2, 1, 0]);
+                let mut buf = [0u8; 4096];
+                let mut seen_head = false;
+                while let Ok(n) = s.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    if !seen_head {
+                        // split head/body at the first blank line
+                        let all = [got.as_bytes(), &buf[..n]].concat();
+                        match all.windows(4).position(|w| w == b"\r\n\r\n") {
+                            Some(p) => {
+                                got = String::from_utf8_lossy(&all[..p]).to_string();
+                                body.extend_from_slice(&all[p + 4..]);
+                                seen_head = true;
+                            }
+                            None => got = String::from_utf8_lossy(&all).to_string(),
+                        }
+                    } else {
+                        body.extend_from_slice(&buf[..n]);
+                    }
+                    if body.len() >= 44 + 10 {
+                        break;
+                    }
+                }
+            }
+        }
+        shared.stop();
+        check(
+            "wav delivery: file shape - Content-Length, no chunked framing",
+            got.contains("200 OK")
+                && got.contains("Content-Length: 4294967294")
+                && !got.contains("Transfer-Encoding"),
+        );
+        check(
+            "wav delivery: RIFF header then raw PCM, no chunk framing",
+            body.starts_with(b"RIFF")
+                && body.len() >= 54
+                && &body[44..52] == &[9, 8, 7, 6, 5, 4, 3, 2][..],
+        );
+        let _ = h.join();
+    }
+
     // ---- didl ----------------------------------------------------------- //
-    let meta = sonos::didl_radio("http://192.168.0.7:9/stream.mp3?t=k", "Bridge & R&D", "audio/mpeg");
+    let meta = sonos::didl_radio("http://192.168.0.7:9/stream.mp3?t=k", "Bridge & R&D", 48000, 2);
     check(
         "didl: real DIDL-Lite namespace",
         meta.contains("xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\""),
@@ -575,13 +649,26 @@ pub fn run() -> i32 {
         !meta.contains("device-2000"),
     );
     check(
-        "didl: a stream is an audioBroadcast item",
-        meta.contains("object.item.audioItem.audioBroadcast"),
+        "didl: a musicTrack item (audioBroadcast would buy radio buffering)",
+        meta.contains("object.item.audioItem.musicTrack")
+            && !meta.contains("audioBroadcast"),
     );
     check(
-        "didl: res carries protocolInfo + the stream url",
-        meta.contains("protocolInfo=\"http-get:*:audio/mpeg:*\"")
+        "didl: res carries DLNA.ORG_PN protocolInfo + the stream url",
+        meta.contains("protocolInfo=\"http-get:*:audio/mpeg:DLNA.ORG_PN=MP3;")
             && meta.contains("http://192.168.0.7:9/stream.mp3?t=k"),
+    );
+    check(
+        "didl: res carries stream format attributes",
+        meta.contains("sampleFrequency=\"48000\"")
+            && meta.contains("nrAudioChannels=\"2\"")
+            && meta.contains("bitsPerSample=\"16\""),
+    );
+    check(
+        "didl: prot info per format",
+        sonos::prot_info_for("http://h/a.wav").contains("DLNA.ORG_PN=WAV")
+            && sonos::prot_info_for("http://h/a.flac").contains("DLNA.ORG_PN=FLAC")
+            && sonos::prot_info_for("http://h/a.mp3").contains("DLNA.ORG_PN=MP3"),
     );
     check(
         "didl: mime for wav/flac/ogg/mp3",

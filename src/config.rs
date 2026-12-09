@@ -132,6 +132,11 @@ pub struct Config {
     /// this, any hiccup leaves the player permanently behind and the audible
     /// delay only ever grows.  0 disables the check.
     pub max_lag_seconds: u32,
+    /// Serve WAV with chunked transfer framing instead of the low-latency
+    /// file shape (huge finite Content-Length). Off by default: the file
+    /// shape is what keeps Sonos's playback buffer - and the audible delay -
+    /// small; only a player that rejects it needs this.
+    pub wav_chunked: bool,
     pub http_host: String,
     pub http_port: u16,
     pub http_bind: String,
@@ -168,6 +173,7 @@ impl Default for Config {
             stream_format: "wav".to_string(),
             stream_bitrate: "192k".to_string(),
             max_lag_seconds: 3,
+            wav_chunked: false,
             http_host: "0.0.0.0".to_string(),
             http_port: 0,
             http_bind: String::new(),
@@ -268,6 +274,7 @@ impl Config {
             "max_lag_seconds" => {
                 self.max_lag_seconds = v.parse().map_err(|_| estr("max_lag_seconds must be a number"))?
             }
+            "wav_chunked" => self.wav_chunked = crate::util::truthy(&v),
             "http_host" => self.http_host = v,
             "http_port" => self.http_port = v.parse().map_err(|_| estr("http_port must be a number"))?,
             "http_bind" => self.http_bind = v,
@@ -345,6 +352,7 @@ impl Config {
              stream_format = {stream_format}\n\
              stream_bitrate = {stream_bitrate}\n\
              max_lag_seconds = {max_lag_seconds}\n\
+             wav_chunked = {wav_chunked}\n\
              http_host = {http_host}\n\
              http_port = {http_port}\n\
              http_bind = {http_bind}\n\
@@ -367,6 +375,7 @@ impl Config {
             stream_format = self.stream_format,
             stream_bitrate = self.stream_bitrate,
             max_lag_seconds = self.max_lag_seconds,
+            wav_chunked = if self.wav_chunked { "true" } else { "false" },
             http_host = self.http_host,
             http_port = self.http_port,
             http_bind = self.http_bind,

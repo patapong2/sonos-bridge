@@ -385,24 +385,49 @@ pub fn become_standalone(p: &Player) -> Res<()> {
     Ok(())
 }
 
-/// DIDL-Lite metadata for a live radio item.
+/// protocolInfo for the DIDL-Lite `res` element, per stream format - the same
+/// DLNA.ORG_PN strings swyh-rs announces, which is what makes Sonos play the
+/// stream back with its minimal (file-like) buffer instead of treating the
+/// item as an internet radio station and buffering seconds of it first.
+pub fn prot_info_for(uri: &str) -> &'static str {
+    let name = uri.split('?').next().unwrap_or(uri).rsplit('/').next().unwrap_or("").to_string();
+    match name.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
+        "flac" => "http-get:*:audio/flac:DLNA.ORG_PN=FLAC;DLNA.ORG_OP=01;DLNA.ORG_CI=0;\
+                   DLNA.ORG_FLAGS=01700000000000000000000000000000",
+        "wav" => "http-get:*:audio/wav:DLNA.ORG_PN=WAV;DLNA.ORG_OP=01;DLNA.ORG_CI=0;\
+                  DLNA.ORG_FLAGS=03700000000000000000000000000000",
+        _ => "http-get:*:audio/mpeg:DLNA.ORG_PN=MP3;DLNA.ORG_OP=01;DLNA.ORG_CI=0;\
+              DLNA.ORG_FLAGS=01700000000000000000000000000000",
+    }
+}
+
+/// DIDL-Lite metadata for the live stream.
 ///
 /// Two things the player is picky about: the real DIDL-Lite namespace (not the
-/// old `device-2000-DIDL-lite-1` spelling) and an `audioBroadcast` item, which
-/// is what a never-ending stream is. The value is inserted as a SOAP argument,
-/// and soap_body() escapes argument values once - so the inner text is kept
+/// old `device-2000-DIDL-lite-1` spelling) and the item *class*: an
+/// `audioBroadcast` item is a radio station, and Sonos buys itself seconds of
+/// radio buffer before it starts - measured ~3 s. A `musicTrack` item with
+/// DLNA.ORG_PN protocolInfo is played back like a track, which is the shape
+/// that keeps the delay under a second (swyh-rs announces exactly this and
+/// hits ~125 ms on Sonos). The value is inserted as a SOAP argument, and
+/// soap_body() escapes argument values once - so the inner text is kept
 /// verbatim here rather than pre-escaped.
-pub fn didl_radio(uri: &str, title: &str, ctype: &str) -> String {
+pub fn didl_radio(uri: &str, title: &str, rate: u32, channels: u32) -> String {
     format!(
         "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" \
          xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
          xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">\
-         <item id=\"0\" parentID=\"0\" restricted=\"1\">\
+         <item id=\"1\" parentID=\"0\" restricted=\"0\">\
          <dc:title>{}</dc:title>\
-         <res protocolInfo=\"http-get:*:{}:*\">{}</res>\
-         <upnp:class>object.item.audioItem.audioBroadcast</upnp:class>\
+         <res bitsPerSample=\"16\" nrAudioChannels=\"{}\" sampleFrequency=\"{}\" \
+         protocolInfo=\"{}\" duration=\"00:00:00\">{}</res>\
+         <upnp:class>object.item.audioItem.musicTrack</upnp:class>\
          </item></DIDL-Lite>",
-        title, ctype, uri
+        title,
+        channels,
+        rate,
+        prot_info_for(uri),
+        uri
     )
 }
 
@@ -416,8 +441,8 @@ pub fn mime_for(uri: &str) -> &'static str {
     }
 }
 
-pub fn play(p: &Player, uri: &str, title: &str) -> Res<()> {
-    let meta = didl_radio(uri, title, mime_for(uri));
+pub fn play(p: &Player, uri: &str, title: &str, rate: u32, channels: u32) -> Res<()> {
+    let meta = didl_radio(uri, title, rate, channels);
     soap_call(
         &p.ip,
         p.port,
@@ -675,10 +700,11 @@ pub fn run(shared: Arc<Shared>) {
         }
         shared.set_sonos_state("starting");
         let title = "sonos-bridge".to_string();
+        let cfg = shared.cfg();
         let mut ok: Vec<Player> = Vec::new();
         let mut last: Option<String> = None;
         for p in targets.iter() {
-            match play(p, &uri, &title) {
+            match play(p, &uri, &title, cfg.rate, cfg.channels) {
                 Ok(()) => {
                     log::info("sonos", &format!("streaming to {}", p.label()));
                     ok.push(p.clone());

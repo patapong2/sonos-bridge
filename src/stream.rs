@@ -1,6 +1,8 @@
-//! The HTTP end point the Sonos players pull: a chunked live MP3/FLAC stream,
-//! guarded by a shared token and restricted to private addresses.
+//! The HTTP end point the Sonos players pull: a live WAV stream (file-shaped,
+//! low latency by default) or a chunked MP3/FLAC stream, guarded by a shared
+//! token and restricted to private addresses.
 
+use std::io::Write;
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -57,16 +59,21 @@ pub fn run_server(shared: Arc<Shared>) {
     log::info("stream", "stopped");
 }
 
-/// A 44-byte canonical RIFF/WAVE header for 16-bit PCM at `rate`/`channels`,
-/// with both length fields set to "unknown" (0xFFFFFFFF): the stream never
-/// ends, and Sonos treats that shape as a live file rather than radio.
+/// A 44-byte canonical RIFF/WAVE header for 16-bit PCM at `rate`/`channels`.
+///
+/// Both length fields carry "enormous but finite" values (u32::MAX, exactly
+/// the shape swyh-rs writes): the stream never ends, but a header that
+/// announces a concrete size lets the player treat this as a very long file
+/// instead of an endless radio broadcast - which is what keeps its playback
+/// buffer (and the audible delay) small.
 pub fn wav_header(rate: u32, channels: u32) -> Vec<u8> {
     let byte_rate = rate * channels * 2;
     let block_align = (channels * 2) as u16;
-    let unknown = [0xFFu8, 0xFF, 0xFF, 0xFF];
+    let riff_size = u32::MAX;
+    let data_size = u32::MAX - 36;
     let mut h = Vec::with_capacity(44);
     h.extend_from_slice(b"RIFF");
-    h.extend_from_slice(&unknown);
+    h.extend_from_slice(&riff_size.to_le_bytes());
     h.extend_from_slice(b"WAVE");
     h.extend_from_slice(b"fmt ");
     h.extend_from_slice(&16u32.to_le_bytes()); // fmt chunk size
@@ -77,7 +84,7 @@ pub fn wav_header(rate: u32, channels: u32) -> Vec<u8> {
     h.extend_from_slice(&block_align.to_le_bytes());
     h.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
     h.extend_from_slice(b"data");
-    h.extend_from_slice(&unknown);
+    h.extend_from_slice(&data_size.to_le_bytes());
     h
 }
 
@@ -134,25 +141,46 @@ fn handle(shared: Arc<Shared>, sock: TcpStream, addr: SocketAddr) {
 }
 
 fn serve(shared: Arc<Shared>, w: &mut TcpStream, path: &str, peer: &str, need_align: bool) {
+    let cfg = shared.cfg();
+    // WAV rides the low-latency path by default: a file-shaped HTTP response
+    // (huge finite Content-Length, no chunked framing) plus a WAV header with
+    // enormous-but-finite size fields. A chunked body makes Sonos classify the
+    // source as internet radio and buy itself seconds of buffer before it
+    // starts playing (~3 s of the delay we are trying to remove); the
+    // file shape starts playback with its minimal file buffer instead - the
+    // same delivery swyh-rs uses for its sub-second Windows path. `wav_chunked`
+    // restores the old framing for players that need it.
+    let wav_file = path.ends_with(".wav") && !cfg.wav_chunked;
     let ctype = if path.ends_with(".flac") {
         "audio/flac"
     } else if path.ends_with(".wav") {
-        "audio/wav"
+        "audio/vnd.wave;codec=1"
     } else {
         "audio/mpeg"
     };
-    if let Err(e) = net::write_stream_head(w, ctype) {
+    // the announced size is enormous but finite, mirroring swyh-rs's
+    // "U32maxNotChunked" (Content-Length: u32::MAX - 1)
+    let head = if wav_file {
+        net::write_live_head_file(w, ctype, u32::MAX as u64 - 1)
+    } else {
+        net::write_stream_head(w, ctype)
+    };
+    if let Err(e) = head {
         log::debug("stream", &format!("header to {}: {}", peer, e));
         return;
     }
     // WAV mode carries raw PCM in the log; every connection gets its own RIFF
     // header first, so a player that (re)connects mid-stream still sees a
-    // valid stream. Plain RIFF with "unknown" (0xFFFFFFFF) size fields, the
-    // same shape low-latency Sonos streaming is known to accept - ffmpeg's
-    // own wav muxer would write RF64 on a pipe, which the player rejects.
+    // valid stream. ffmpeg's own wav muxer would write RF64 on a pipe, which
+    // the player rejects.
     if path.ends_with(".wav") {
-        let cfg = shared.cfg();
-        if let Err(e) = net::write_chunk(w, &wav_header(cfg.rate, cfg.channels)) {
+        let hdr = wav_header(cfg.rate, cfg.channels);
+        let res: crate::util::Res<()> = if wav_file {
+            w.write_all(&hdr).and_then(|_| w.flush()).map_err(crate::util::estr)
+        } else {
+            net::write_chunk(w, &hdr)
+        };
+        if let Err(e) = res {
             log::debug("stream", &format!("wav header to {}: {}", peer, e));
             return;
         }
@@ -177,7 +205,6 @@ fn serve(shared: Arc<Shared>, w: &mut TcpStream, path: &str, peer: &str, need_al
     // reconnects to a fresh connection that starts at the live edge again,
     // resetting the delay to the start-up buffer. Costs a short gap on
     // resync; `max_lag_seconds = 0` turns the cap off.
-    let cfg = shared.cfg();
     let max_lag = cfg.max_lag_seconds as u64;
     let bps = crate::state::stream_bytes_per_s(&cfg);
 
@@ -240,7 +267,13 @@ fn serve(shared: Arc<Shared>, w: &mut TcpStream, path: &str, peer: &str, need_al
             }
         }
         if !out.is_empty() {
-            if let Err(e) = net::write_chunk(w, out) {
+            let res: crate::util::Res<()> = if wav_file {
+                // file-shaped delivery: raw bytes, no chunk framing
+                w.write_all(out).and_then(|_| w.flush()).map_err(crate::util::estr)
+            } else {
+                net::write_chunk(w, out)
+            };
+            if let Err(e) = res {
                 // worth seeing at default verbosity: this is the speaker
                 // hanging up on us, which is what a silent room looks like
                 log::info("stream", &format!("write to {} failed: {}", peer, e));
@@ -255,7 +288,9 @@ fn serve(shared: Arc<Shared>, w: &mut TcpStream, path: &str, peer: &str, need_al
         }
         pos = np;
     }
-    net::write_last_chunk(w);
+    if !wav_file {
+        net::write_last_chunk(w);
+    }
     shared.stats.stream_clients.fetch_sub(1, Ordering::SeqCst);
     log::info("stream", &format!("{} disconnected after {} bytes", peer, sent));
 }
